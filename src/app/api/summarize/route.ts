@@ -2,11 +2,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getServerSession } from 'next-auth';
 import { authOptions } from '@/lib/auth';
 import { prisma } from '@/lib/prisma';
-import { GoogleGenAI } from '@google/genai';
+import { getUserSubscription, isSubscriptionActive } from '@/lib/subscription';
+import { checkRateLimitAsync } from '@/lib/rate-limit';
+import {
+  AIServiceError,
+  DAILY_SUMMARY_QUOTA,
+  generateAudioSummary,
+  summarizeInputSchema,
+} from '@/lib/gemini';
 
-const ai = new GoogleGenAI({ apiKey: process.env.GEMINI_API_KEY });
-
-const SYSTEM_PROMPT = `Você é um assistente especialista em resumir textos. Resuma o seguinte texto de forma clara, concisa e direta ao ponto, ideal para ser lido em voz alta (em áudio). Evite listas complexas, use um tom conversacional.\n\nTexto:\n`;
+function getStartOfUtcDay(now: Date = new Date()): Date {
+  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
+}
 
 export async function POST(req: NextRequest) {
   const session = await getServerSession(authOptions);
@@ -15,30 +22,90 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Não autorizado' }, { status: 401 });
   }
 
-  // Verificar se é usuário PRO
-  const subscription = await prisma.subscription.findUnique({
-    where: { userId: session.user.id },
+  const userId = session.user.id;
+
+  const rateLimit = await checkRateLimitAsync(`summarize:${userId}`, {
+    limit: 10,
+    windowMs: 60_000,
+  });
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Limite de requisições excedido. Aguarde alguns segundos.' },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSeconds) } }
+    );
+  }
+
+  const subscription = await getUserSubscription(userId);
+  if (!isSubscriptionActive(subscription)) {
+    return NextResponse.json(
+      { error: 'Assinatura PRO ativa necessária para usar a IA' },
+      { status: 403 }
+    );
+  }
+
+  let body: unknown;
+  try {
+    body = await req.json();
+  } catch {
+    return NextResponse.json({ error: 'Corpo da requisição JSON inválido.' }, { status: 400 });
+  }
+
+  const parsed = summarizeInputSchema.safeParse(body);
+  if (!parsed.success) {
+    const firstIssue = parsed.error.issues[0]?.message ?? 'Texto inválido.';
+    return NextResponse.json({ error: firstIssue }, { status: 400 });
+  }
+
+  const todayUsage = await prisma.summary.count({
+    where: {
+      userId,
+      createdAt: { gte: getStartOfUtcDay() },
+    },
   });
 
-  if (!subscription?.isActive) {
-    return NextResponse.json({ error: 'Assinatura PRO necessária para usar a IA' }, { status: 403 });
+  if (todayUsage >= DAILY_SUMMARY_QUOTA) {
+    return NextResponse.json(
+      { error: `Limite diário de ${DAILY_SUMMARY_QUOTA} resumos atingido. Tente novamente amanhã.` },
+      { status: 429 }
+    );
   }
 
   try {
-    const { text } = await req.json();
+    const { summary, model } = await generateAudioSummary(parsed.data.text);
 
-    if (!text || typeof text !== 'string') {
-      return NextResponse.json({ error: 'Texto inválido' }, { status: 400 });
-    }
-
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.6-flash',
-      contents: SYSTEM_PROMPT + text,
+    const saved = await prisma.summary.create({
+      data: {
+        userId,
+        sourceText: parsed.data.text,
+        summaryText: summary,
+        charCount: parsed.data.text.length,
+        model,
+      },
+      select: {
+        id: true,
+        summaryText: true,
+        charCount: true,
+        createdAt: true,
+      },
     });
 
-    return NextResponse.json({ summary: response.text }, { status: 200 });
+    return NextResponse.json(
+      {
+        id: saved.id,
+        summary: saved.summaryText,
+        charCount: saved.charCount,
+        createdAt: saved.createdAt,
+      },
+      { status: 200 }
+    );
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : 'Unknown error';
-    return NextResponse.json({ error: `Erro na IA: ${msg}` }, { status: 500 });
+    if (error instanceof AIServiceError) {
+      return NextResponse.json({ error: error.message }, { status: error.statusCode });
+    }
+    console.error('Unexpected summarize error:', error);
+    return NextResponse.json(
+      { error: 'Erro interno ao gerar resumo.' },
+      { status: 500 }
+    );
   }
 }

@@ -9,6 +9,7 @@
 .title {
   font-size: 2rem;
   margin-bottom: var(--spacing-md);
+  font-weight: 700;
 }
 
 .textarea {
@@ -17,11 +18,29 @@
   padding: 1rem;
   border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
-  background: rgba(0,0,0,0.2);
+  background: rgba(0, 0, 0, 0.2);
   color: var(--text-primary);
   font-family: inherit;
   resize: vertical;
+  margin-bottom: 0.5rem;
+}
+
+.metaRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
   margin-bottom: var(--spacing-md);
+  font-size: 0.85rem;
+}
+
+.metaHint {
+  color: var(--text-secondary);
+  font-size: 0.85rem;
+}
+
+.metaError {
+  color: #fca5a5;
+  font-size: 0.85rem;
 }
 
 .btnFull {
@@ -32,6 +51,8 @@
   display: flex;
   justify-content: space-between;
   align-items: center;
+  gap: 1rem;
+  flex-wrap: wrap;
   margin-bottom: var(--spacing-md);
 }
 
@@ -43,6 +64,7 @@
 .summaryText {
   color: var(--text-primary);
   line-height: 1.8;
+  white-space: pre-wrap;
 }
 
 .summaryPanel {
@@ -57,4 +79,60 @@
   padding: var(--spacing-md);
   border-radius: var(--radius-sm);
   margin-bottom: var(--spacing-md);
+}
+
+.successBox {
+  background-color: rgba(34, 197, 94, 0.12);
+  border: 1px solid rgba(34, 197, 94, 0.45);
+  color: #86efac;
+  padding: var(--spacing-md);
+  border-radius: var(--radius-sm);
+}
+
+.infoBox {
+  background-color: rgba(99, 102, 241, 0.12);
+  border: 1px solid rgba(99, 102, 241, 0.45);
+  color: #c7d2fe;
+  padding: var(--spacing-md);
+  border-radius: var(--radius-sm);
+}
+
+.historyTitle {
+  font-size: 1.25rem;
+  margin-bottom: var(--spacing-md);
+}
+
+.historyList {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: var(--spacing-md);
+}
+
+.historyItem {
+  padding: var(--spacing-md);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-color);
+  background: rgba(0, 0, 0, 0.15);
+  display: flex;
+  flex-direction: column;
+  gap: 0.75rem;
+}
+
+.historyPreview {
+  color: var(--text-primary);
+  font-size: 0.95rem;
+  line-height: 1.5;
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.historyActions {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 0.75rem;
+  flex-wrap: wrap;
 }
