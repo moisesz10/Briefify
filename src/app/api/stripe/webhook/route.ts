@@ -1,73 +1,43 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { stripe } from '@/lib/stripe';
-import { prisma } from '@/lib/prisma';
 import Stripe from 'stripe';
+import { getStripeClient } from '@/lib/stripe';
+import { getStripeWebhookSecret } from '@/lib/env';
+import { processStripeWebhookEvent } from '@/lib/stripe-webhook';
 
 export async function POST(req: NextRequest) {
-  const body = await req.text();
-  const signature = req.headers.get('stripe-signature') as string;
+  const signature = req.headers.get('stripe-signature');
+  if (!signature) {
+    return NextResponse.json({ error: 'Missing stripe-signature header' }, { status: 400 });
+  }
 
+  let webhookSecret: string;
+  try {
+    webhookSecret = getStripeWebhookSecret();
+  } catch (error) {
+    console.error('Stripe webhook configuration error:', error);
+    return NextResponse.json({ error: 'Webhook configuration error' }, { status: 500 });
+  }
+
+  const body = await req.text();
   let event: Stripe.Event;
 
   try {
-    event = stripe.webhooks.constructEvent(
-      body,
-      signature,
-      process.env.STRIPE_WEBHOOK_SECRET as string
-    );
+    const stripe = getStripeClient();
+    event = stripe.webhooks.constructEvent(body, signature, webhookSecret);
   } catch (error: unknown) {
-    const msg = error instanceof Error ? error.message : 'Unknown error';
+    const msg = error instanceof Error ? error.message : 'Invalid signature';
     return NextResponse.json({ error: `Webhook Error: ${msg}` }, { status: 400 });
   }
 
-  const session = event.data.object as Stripe.Checkout.Session;
-
-  if (event.type === 'checkout.session.completed') {
-    const subscription = await stripe.subscriptions.retrieve(session.subscription as string);
-
-    if (!session?.metadata?.userId) {
-      return NextResponse.json({ error: 'Webhook Error: No userId in metadata' }, { status: 400 });
+  try {
+    const result = await processStripeWebhookEvent(event);
+    return NextResponse.json(result, { status: 200 });
+  } catch (error: unknown) {
+    console.error('Stripe webhook processing failed:', error);
+    const msg = error instanceof Error ? error.message : 'Webhook processing failed';
+    if (msg.includes('No userId in metadata')) {
+      return NextResponse.json({ error: msg }, { status: 400 });
     }
-
-    await prisma.subscription.upsert({
-      where: {
-        userId: session.metadata.userId,
-      },
-      create: {
-        userId: session.metadata.userId,
-        stripeSubscriptionId: subscription.id,
-        stripeCustomerId: subscription.customer as string,
-        stripePriceId: subscription.items.data[0].price.id,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        stripeCurrentPeriodEnd: new Date((subscription as any).current_period_end * 1000),
-        isActive: true,
-      },
-      update: {
-        stripeSubscriptionId: subscription.id,
-        stripeCustomerId: subscription.customer as string,
-        stripePriceId: subscription.items.data[0].price.id,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        stripeCurrentPeriodEnd: new Date((subscription as any).current_period_end * 1000),
-        isActive: true,
-      },
-    });
+    return NextResponse.json({ error: 'Internal webhook processing error' }, { status: 500 });
   }
-
-  if (event.type === 'invoice.payment_succeeded') {
-    const subscription = await stripe.subscriptions.retrieve(session.subscription as string);
-
-    await prisma.subscription.update({
-      where: {
-        stripeSubscriptionId: subscription.id,
-      },
-      data: {
-        stripePriceId: subscription.items.data[0].price.id,
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        stripeCurrentPeriodEnd: new Date((subscription as any).current_period_end * 1000),
-        isActive: true,
-      },
-    });
-  }
-
-  return NextResponse.json({ received: true }, { status: 200 });
 }
